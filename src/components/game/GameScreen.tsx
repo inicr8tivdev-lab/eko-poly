@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, MessageSquare, Square, Trophy, Volume2, VolumeX } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  LogOut,
+  MessageSquare,
+  Square,
+  Trophy,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,7 +55,16 @@ import { OnlineChat, type OnlineChatConfig } from "./OnlineChat";
 import { TradeDialog, type TradeDraft } from "./TradeDialog";
 import { LagosEventAlert } from "./LagosEventAlert";
 import { PropertyActionDialog } from "./PropertyActionDialog";
+import { SecretMissionPanel } from "./SecretMissionPanel";
+import { OpportunitiesDashboard } from "./OpportunitiesDashboard";
+import { OpportunityModal } from "./OpportunityModal";
 import { TurnStatusBar } from "./TurnStatusBar";
+import { getMissionById, resolveMissionViewerId, type SecretMission } from "@/game/missions";
+import {
+  availableOffersForPlayer,
+  resolveOpportunityViewerId,
+  type OpportunityNotice,
+} from "@/game/opportunities";
 
 /** Online play: moves go to the server instead of being applied on this device. */
 export interface OnlinePlay {
@@ -95,6 +116,31 @@ export function GameScreen({
   const [managingIndex, setManagingIndex] = useState<number | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [boardEffect, setBoardEffect] = useState<"jail" | "tax" | null>(null);
+  const [missionNotice, setMissionNotice] = useState<{
+    mission: SecretMission;
+    playerName: string;
+    isPassAndPlay: boolean;
+  } | null>(null);
+  const prevMissionCompletedRef = useRef<Record<number, boolean>>(
+    Object.fromEntries(
+      Object.entries(game.missions ?? {}).map(([pid, ms]) => [Number(pid), ms.completed]),
+    ),
+  );
+  const [inspectedOfferUid, setInspectedOfferUid] = useState<string | null>(null);
+  const [dismissedOfferKeys, setDismissedOfferKeys] = useState<Record<string, boolean>>({});
+  const [oppReveal, setOppReveal] = useState<OpportunityNotice | null>(null);
+  const [oppBannerNotice, setOppBannerNotice] = useState<OpportunityNotice | null>(null);
+  const lastSeenOppNoticeSeqRef = useRef<number>(game.opportunities?.noticeSeq ?? 0);
+
+  const oppViewerId = resolveOpportunityViewerId(game, viewer);
+  const canRespondOpportunity =
+    !rolling &&
+    !sending &&
+    game.phase !== "gameover" &&
+    oppViewerId !== null &&
+    !playerAt(game, oppViewerId).isCpu &&
+    oppViewerId === game.current &&
+    (game.phase === "roll" || game.phase === "end");
 
   const localManagerId =
     viewer !== undefined
@@ -224,6 +270,64 @@ export function GameScreen({
     }
   }, [game]);
 
+  useEffect(() => {
+    const prevCompleted = prevMissionCompletedRef.current;
+    const { playerId: missionViewerId, isPassAndPlay } = resolveMissionViewerId(game, viewer);
+
+    if (missionViewerId !== null) {
+      const ms = game.missions?.[missionViewerId];
+      if (ms?.completed && !prevCompleted[missionViewerId]) {
+        const mission = getMissionById(ms.missionId);
+        if (mission) {
+          const owner = playerAt(game, missionViewerId);
+          setMissionNotice({ mission, playerName: owner.name, isPassAndPlay });
+          playSound("cash");
+          toast.success(
+            isPassAndPlay
+              ? `${owner.name} completed a Secret Mission!`
+              : `Secret Mission Complete: ${mission.title} (+${formatNaira(mission.reward)})`,
+          );
+        }
+      }
+    }
+
+    const nextCompleted: Record<number, boolean> = {};
+    for (const [pid, ms] of Object.entries(game.missions ?? {})) {
+      nextCompleted[Number(pid)] = ms.completed;
+    }
+    prevMissionCompletedRef.current = nextCompleted;
+  }, [game, viewer]);
+
+  // Detect newly settled / completed / expired Lagos Opportunities and notify player.
+  useEffect(() => {
+    const notices = game.opportunities?.notices ?? [];
+    if (notices.length === 0) return;
+    const fresh = notices.filter((n) => n.seq > lastSeenOppNoticeSeqRef.current);
+    if (fresh.length === 0) return;
+    lastSeenOppNoticeSeqRef.current = fresh[fresh.length - 1]!.seq;
+
+    for (const notice of fresh) {
+      const targetPlayer = game.players[notice.playerId];
+      if (!targetPlayer || targetPlayer.isCpu) continue;
+      if (viewer !== undefined && notice.playerId !== viewer) continue;
+
+      const positive = notice.status === "won" || notice.status === "completed";
+      if (notice.outcomeType === "instant") {
+        setOppReveal(notice);
+      } else {
+        setOppBannerNotice(notice);
+      }
+      playSound(positive ? "cash" : "tax");
+      if (positive) {
+        toast.success(`${notice.title}: +${formatNaira(notice.payout)}`);
+      } else if (notice.status === "expired") {
+        toast.info(`${notice.title} expired.`);
+      } else {
+        toast.error(`${notice.title}: ${notice.summary}`);
+      }
+    }
+  }, [game.opportunities?.notices, game.players, viewer]);
+
   // Follow the active player's token.
   const pos = playerAt(game, game.current).position;
   useEffect(() => setSelected(pos), [pos, game.current]);
@@ -267,6 +371,29 @@ export function GameScreen({
   };
 
   const winner = game.winner !== null ? playerAt(game, game.winner) : null;
+
+  const eligibleOffers = useMemo(
+    () => (oppViewerId !== null ? availableOffersForPlayer(game, oppViewerId) : []),
+    [game, oppViewerId],
+  );
+  const activeModalOffer = useMemo(() => {
+    if (oppReveal || draft || managingIndex !== null || game.phase === "gameover") return null;
+    if (inspectedOfferUid) {
+      return eligibleOffers.find((o) => o.uid === inspectedOfferUid) ?? null;
+    }
+    if (!canRespondOpportunity || oppViewerId === null) return null;
+    return eligibleOffers.find((o) => !dismissedOfferKeys[`${o.uid}:${oppViewerId}`]) ?? null;
+  }, [
+    canRespondOpportunity,
+    dismissedOfferKeys,
+    draft,
+    eligibleOffers,
+    game.phase,
+    inspectedOfferUid,
+    managingIndex,
+    oppReveal,
+    oppViewerId,
+  ]);
 
   return (
     <div className="min-h-dvh" onPointerDownCapture={unlockAudio}>
@@ -374,6 +501,92 @@ export function GameScreen({
         </div>
       )}
 
+      {missionNotice && game.phase !== "gameover" && (
+        <div className="mx-auto max-w-[1400px] px-3 pt-3 sm:px-6 sm:pt-4">
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="mission-complete-notification"
+            className="animate-card-in flex items-center justify-between gap-3 rounded-xl border border-accent/60 bg-accent/15 px-4 py-3 text-sm text-foreground"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <CheckCircle2 className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-display text-xs font-bold uppercase tracking-wider text-accent">
+                  Private Mission Complete
+                </p>
+                <p className="truncate font-semibold tabular-nums">
+                  {missionNotice.isPassAndPlay
+                    ? `${missionNotice.playerName} completed their Secret Mission! Check your Secret Mission panel privately.`
+                    : `${missionNotice.mission.title} · ${formatNaira(missionNotice.mission.reward)} reward added`}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setMissionNotice(null)}
+              aria-label="Dismiss mission notification"
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {oppBannerNotice && game.phase !== "gameover" && (
+        <div className="mx-auto max-w-[1400px] px-3 pt-3 sm:px-6 sm:pt-4">
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="opportunity-outcome-notification"
+            className={cn(
+              "animate-card-in flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm text-foreground",
+              oppBannerNotice.status === "won" || oppBannerNotice.status === "completed"
+                ? "border-accent/60 bg-accent/15"
+                : oppBannerNotice.status === "expired"
+                  ? "border-border bg-secondary/70"
+                  : "border-destructive/50 bg-destructive/15",
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              {oppBannerNotice.status === "won" || oppBannerNotice.status === "completed" ? (
+                <CheckCircle2 className="size-5 shrink-0 text-accent" aria-hidden="true" />
+              ) : oppBannerNotice.status === "expired" ? (
+                <Clock className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="size-5 shrink-0 text-destructive" aria-hidden="true" />
+              )}
+              <div className="min-w-0">
+                <p className="font-display text-xs font-bold uppercase tracking-wider text-primary">
+                  Lagos Opportunity{" "}
+                  {oppBannerNotice.status === "completed"
+                    ? "Completed"
+                    : oppBannerNotice.status === "won"
+                      ? "Payout"
+                      : oppBannerNotice.status === "expired"
+                        ? "Expired"
+                        : "Result"}
+                </p>
+                <p className="truncate font-semibold tabular-nums">
+                  {oppBannerNotice.title} · {oppBannerNotice.summary}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setOppBannerNotice(null)}
+              aria-label="Dismiss opportunity notification"
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+
       <main
         className={cn(
           "mx-auto grid max-w-[1400px] gap-6 p-3 sm:p-6 lg:grid-cols-[minmax(0,1fr)_360px]",
@@ -414,6 +627,22 @@ export function GameScreen({
                     })
                 : undefined
             }
+          />
+          <SecretMissionPanel state={game} viewer={viewer} />
+          <OpportunitiesDashboard
+            state={game}
+            viewer={viewer}
+            canRespond={canRespondOpportunity}
+            busy={rolling || sending}
+            onInspectOffer={(offer) => setInspectedOfferUid(offer.uid)}
+            onAccept={(uid) => {
+              setInspectedOfferUid(null);
+              dispatch({ type: "acceptOpportunity", uid });
+            }}
+            onDecline={(uid) => {
+              setInspectedOfferUid(null);
+              dispatch({ type: "declineOpportunity", uid });
+            }}
           />
           {online?.chat && (
             <div className="hidden lg:block">
@@ -503,6 +732,35 @@ export function GameScreen({
           </div>
         </div>
       )}
+      <OpportunityModal
+        offer={activeModalOffer}
+        reveal={oppReveal}
+        state={game}
+        playerId={oppViewerId}
+        canRespond={canRespondOpportunity}
+        busy={rolling || sending}
+        onAccept={(uid) => {
+          setInspectedOfferUid(null);
+          dispatch({ type: "acceptOpportunity", uid });
+        }}
+        onDecline={(uid) => {
+          setInspectedOfferUid(null);
+          dispatch({ type: "declineOpportunity", uid });
+        }}
+        onClose={() => {
+          if (oppReveal) {
+            setOppReveal(null);
+            return;
+          }
+          if (activeModalOffer && oppViewerId !== null) {
+            setDismissedOfferKeys((prev) => ({
+              ...prev,
+              [`${activeModalOffer.uid}:${oppViewerId}`]: true,
+            }));
+          }
+          setInspectedOfferUid(null);
+        }}
+      />
     </div>
   );
 }

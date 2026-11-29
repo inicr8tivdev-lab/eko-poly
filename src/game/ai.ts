@@ -18,6 +18,7 @@ import {
   type GameState,
   type TradeTerms,
 } from "./engine";
+import { availableOffersForPlayer, getOpportunityById } from "./opportunities";
 
 /** Worth of a full colour set on top of its list prices, when judging trades. */
 const SET_BONUS = 250;
@@ -81,6 +82,19 @@ export function cpuDecide(s: GameState): Action {
     case "end": {
       const offer = cpuTradeIdea(s);
       if (offer) return { type: "proposeTrade", terms: offer };
+      const oppOffer = availableOffersForPlayer(s, p.id)[0];
+      if (oppOffer) {
+        const opp = getOpportunityById(oppOffer.opportunityId);
+        if (opp) {
+          const canAffordBuffer = p.money - opp.cost >= 300;
+          const worthTaking =
+            opp.cost === 0 ||
+            (canAffordBuffer && (opp.risk === "low" || (opp.risk === "medium" && p.money >= 500)));
+          return worthTaking
+            ? { type: "acceptOpportunity", uid: oppOffer.uid }
+            : { type: "declineOpportunity", uid: oppOffer.uid };
+        }
+      }
       const mine = ownedBy(s, p.id);
       if (p.money > 500) {
         const um = mine.find((i) => canUnmortgage(s, p.id, i));

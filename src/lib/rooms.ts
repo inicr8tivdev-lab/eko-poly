@@ -63,5 +63,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("mortgage"), index: idx }),
   z.object({ type: z.literal("unmortgage"), index: idx }),
   z.object({ type: z.literal("bankrupt") }),
+  z.object({ type: z.literal("acceptOpportunity"), uid: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("declineOpportunity"), uid: z.string().min(1).max(64) }),
 ]);
 export type OnlineMove = z.infer<typeof actionSchema>;

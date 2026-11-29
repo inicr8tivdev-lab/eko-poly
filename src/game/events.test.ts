@@ -43,18 +43,18 @@ function advanceRounds(state: GameState, rounds: number): GameState {
 }
 
 describe("Dynamic Lagos Events", () => {
-  it("contains at least 25 unique Lagos-inspired events lasting 1 or 2 rounds", () => {
+  it("contains at least 25 unique Lagos-inspired events lasting 6 rounds", () => {
     expect(LAGOS_EVENTS.length).toBeGreaterThanOrEqual(25);
     const ids = new Set(LAGOS_EVENTS.map((e) => e.id));
     expect(ids.size).toBe(LAGOS_EVENTS.length);
     for (const ev of LAGOS_EVENTS) {
-      expect([1, 2]).toContain(ev.durationRounds);
+      expect(ev.durationRounds).toBe(6);
       expect(describeEventScope(ev).length).toBeGreaterThan(0);
       expect(describeEventEffect(ev).length).toBeGreaterThan(0);
     }
   });
 
-  it("triggers an event after 8 rounds instead of 2 and automatically expires it after its duration", () => {
+  it("triggers an event after 8 rounds and automatically expires it after 6 rounds", () => {
     expect(EVENT_INTERVAL_ROUNDS).toBe(8);
     let s = twoPlayerGame();
     expect(s.round).toBe(1);
@@ -74,10 +74,16 @@ describe("Dynamic Lagos Events", () => {
 
     const firstEvent = s.activeEvent!;
     const expectedExpiry = EVENT_INTERVAL_ROUNDS + firstEvent.durationRounds;
+    expect(expectedExpiry).toBe(14);
     expect(s.eventExpiresAtRound).toBe(expectedExpiry);
 
-    // Advance to expiration round
-    s = advanceRounds(s, firstEvent.durationRounds);
+    // Still active through round 13
+    s = advanceRounds(s, firstEvent.durationRounds - 1);
+    expect(s.round).toBe(13);
+    expect(s.activeEvent).not.toBeNull();
+
+    // Advance to expiration round 14
+    s = advanceRounds(s, 1);
     expect(s.round).toBe(expectedExpiry);
     expect(s.activeEvent).toBeNull();
 

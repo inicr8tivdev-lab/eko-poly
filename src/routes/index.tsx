@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { GameScreen } from "@/components/game/GameScreen";
 import { Setup } from "@/components/game/Setup";
 import { createGame, type GameState } from "@/game/engine";
+import { ensureMissions } from "@/game/missions";
+import { createInitialOpportunitiesState } from "@/game/opportunities";
 
 const SAVE_KEY = "ekopoly-save-v2";
 
@@ -38,7 +40,13 @@ function Index() {
       const raw = localStorage.getItem(SAVE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as GameState;
-        if (parsed.phase !== "gameover") setSaved(parsed);
+        if (parsed.phase !== "gameover") {
+          setSaved({
+            ...parsed,
+            missions: ensureMissions(parsed),
+            opportunities: parsed.opportunities ?? createInitialOpportunitiesState(),
+          });
+        }
       }
     } catch {
       localStorage.removeItem(SAVE_KEY);

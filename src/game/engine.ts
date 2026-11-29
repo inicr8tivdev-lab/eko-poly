@@ -11,6 +11,17 @@ import {
 } from "./board";
 import { OWAMBE, WAHALA } from "./cards";
 import { EVENT_INTERVAL_ROUNDS, LAGOS_EVENTS, type LagosEvent } from "./events";
+import { assignSecretMissions, evaluateMissions, type PlayerMissionState } from "./missions";
+import {
+  acceptOpportunity,
+  createInitialOpportunitiesState,
+  declineOpportunity,
+  handleBankruptPlayerOpportunities,
+  recordOpportunityProgress,
+  resolveOpportunitiesOnRoundAdvance,
+  spawnOpportunitiesIfDue,
+  type OpportunitiesState,
+} from "./opportunities";
 import type { ChatMessage } from "@/lib/chat";
 
 export const TOKENS = [
@@ -108,6 +119,8 @@ export interface GameState {
   activeEvent?: LagosEvent | null | undefined;
   eventExpiresAtRound?: number | undefined;
   eventHistory?: string[] | undefined;
+  missions?: Record<number, PlayerMissionState> | undefined;
+  opportunities?: OpportunitiesState | undefined;
 }
 
 export type Action =
@@ -127,7 +140,9 @@ export type Action =
   | { type: "sell"; index: number }
   | { type: "mortgage"; index: number }
   | { type: "unmortgage"; index: number }
-  | { type: "bankrupt" };
+  | { type: "bankrupt" }
+  | { type: "acceptOpportunity"; uid: string }
+  | { type: "declineOpportunity"; uid: string };
 
 export interface PlayerConfig {
   name: string;
@@ -212,6 +227,11 @@ export function createGame(
     activeEvent: null,
     eventExpiresAtRound: 0,
     eventHistory: [],
+    missions: assignSecretMissions(
+      configs.map((_, i) => i),
+      rng,
+    ),
+    opportunities: createInitialOpportunitiesState(rng),
   };
   log(state, "Welcome to Eko! First to bankrupt everybody wins. Eko o ni baje!", null);
   return state;
@@ -401,7 +421,10 @@ function moveForwardTo(s: GameState, to: number) {
   if (to < p.position || (to === 0 && p.position !== 0)) {
     const salary = goSalaryFor(s);
     p.money += salary;
+    const ms = s.missions?.[p.id];
+    if (ms?.stats) ms.stats.goPasses += 1;
     log(s, `${p.name} passed GO and collected ₦${salary}k salary.`);
+    recordOpportunityProgress(s, p.id, { kind: "passed_go" });
   }
   p.position = to;
 }
@@ -483,6 +506,11 @@ function drawCard(s: GameState, deck: DeckName, diceTotal: number) {
 function landOn(s: GameState, diceTotal: number) {
   const p = cur(s);
   const sp = spaceAt(p.position);
+  recordOpportunityProgress(s, p.id, {
+    kind: "landed",
+    spaceIndex: p.position,
+    spaceKind: sp.kind,
+  });
   switch (sp.kind) {
     case "property":
     case "transport":
@@ -503,6 +531,14 @@ function landOn(s: GameState, diceTotal: number) {
       }
       const rent = rentFor(s, p.position, diceTotal);
       transfer(s, p.id, h.owner, rent);
+      const ownerMission = s.missions?.[h.owner];
+      if (ownerMission?.stats && rent > 0) {
+        ownerMission.stats.rentPaymentsCount += 1;
+        ownerMission.stats.rentCollectedTotal += rent;
+      }
+      if (rent > 0) {
+        recordOpportunityProgress(s, h.owner, { kind: "collected_rent" });
+      }
       log(s, `${p.name} paid ₦${rent}k rent to ${playerAt(s, h.owner).name} for ${sp.name}.`);
       return;
     }
@@ -539,7 +575,7 @@ function afterStep(s: GameState) {
   s.phase = s.extraRoll && !p.inJail ? "roll" : "end";
 }
 
-function nextPlayer(s: GameState) {
+function nextPlayer(s: GameState, rng: () => number = Math.random) {
   const n = s.players.length;
   const prev = s.current;
   let i = s.current;
@@ -547,6 +583,7 @@ function nextPlayer(s: GameState) {
   while (playerAt(s, i).bankrupt);
   if (i <= prev) {
     s.round += 1;
+    resolveOpportunitiesOnRoundAdvance(s, rng);
     if (s.maxRounds !== null && s.round > s.maxRounds) {
       endByNetWorth(s);
       return;
@@ -557,8 +594,9 @@ function nextPlayer(s: GameState) {
       s.eventExpiresAtRound = 0;
     }
     if (!s.activeEvent && s.round % EVENT_INTERVAL_ROUNDS === 0) {
-      triggerRandomLagosEvent(s);
+      triggerRandomLagosEvent(s, rng);
     }
+    spawnOpportunitiesIfDue(s, rng);
   }
   s.current = i;
   s.phase = "roll";
@@ -585,9 +623,26 @@ export function canAct(g: GameState, seat: number): boolean {
   return g.phase !== "gameover" && actorOf(g) === seat;
 }
 
-export function reduce(prev: GameState, action: Action): GameState {
+export function reduce(
+  prev: GameState,
+  action: Action,
+  rng: () => number = Math.random,
+): GameState {
   if (prev.phase === "gameover") return prev;
   const s: GameState = structuredClone(prev);
+  const next = reduceInternal(prev, s, action, rng);
+  if (next === prev) return prev;
+  const completed = evaluateMissions(next);
+  if (completed.includes(next.current)) settleIfPaid(next);
+  return next;
+}
+
+function reduceInternal(
+  prev: GameState,
+  s: GameState,
+  action: Action,
+  rng: () => number,
+): GameState {
   const p = cur(s);
   const manage = s.phase === "roll" || s.phase === "end" || s.phase === "buy" || s.phase === "debt";
 
@@ -643,6 +698,7 @@ export function reduce(prev: GameState, action: Action): GameState {
       p.money -= price;
       holdingAt(s, p.position).owner = p.id;
       log(s, `${p.name} bought ${sp.name} for ₦${price}k. Landlord!`);
+      recordOpportunityProgress(s, p.id, { kind: "acquired_asset" });
       s.phase = s.extraRoll ? "roll" : "end";
       return s;
     }
@@ -747,7 +803,7 @@ export function reduce(prev: GameState, action: Action): GameState {
 
     case "endTurn": {
       if (s.phase !== "end") return prev;
-      nextPlayer(s);
+      nextPlayer(s, rng);
       return s;
     }
 
@@ -778,6 +834,7 @@ export function reduce(prev: GameState, action: Action): GameState {
       const h = holdingAt(s, action.index);
       h.houses += 1;
       log(s, `${p.name} built ${h.houses === 5 ? "a hotel" : "a house"} on ${sp.name}.`);
+      recordOpportunityProgress(s, p.id, { kind: "built_house" });
       return s;
     }
 
@@ -834,6 +891,7 @@ export function reduce(prev: GameState, action: Action): GameState {
       p.jailCards = 0;
       p.bankrupt = true;
       p.inJail = false;
+      handleBankruptPlayerOpportunities(s, p.id);
       log(s, `${p.name} is bankrupt! All properties return to the bank.`);
       const alive = s.players.filter((x) => !x.bankrupt);
       const last = alive[0];
@@ -843,8 +901,18 @@ export function reduce(prev: GameState, action: Action): GameState {
         log(s, `${last.name} is the Big Man of Lagos! 🎉`, last.id);
         return s;
       }
-      nextPlayer(s);
+      nextPlayer(s, rng);
       return s;
+    }
+
+    case "acceptOpportunity": {
+      if (s.phase !== "roll" && s.phase !== "end") return prev;
+      return acceptOpportunity(s, p.id, action.uid, rng) ? s : prev;
+    }
+
+    case "declineOpportunity": {
+      if (s.phase !== "roll" && s.phase !== "end") return prev;
+      return declineOpportunity(s, p.id, action.uid) ? s : prev;
     }
   }
 }
@@ -900,6 +968,7 @@ function advanceAuction(s: GameState) {
       winner.money -= a.bid;
       holdingAt(s, a.index).owner = winner.id;
       log(s, `${winner.name} won ${sp.name} for ₦${a.bid}k. Sold!`, winner.id);
+      recordOpportunityProgress(s, winner.id, { kind: "acquired_asset" });
     } else {
       log(s, `Nobody bid for ${sp.name}. E remain for the bank.`, null);
     }

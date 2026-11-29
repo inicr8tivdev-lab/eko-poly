@@ -371,4 +371,271 @@ describe("GameScreen mobile & online play controls", () => {
     expect(within(statusBar).getByText("Your turn · Ada")).toBeInTheDocument();
     expect(within(statusBar).getByText("Buy or auction space")).toBeInTheDocument();
   });
+
+  it("shows only the viewer's own Secret Mission in online mode and notifies privately upon completion", async () => {
+    const base = makeOnlineGame();
+    const game: GameState = {
+      ...base,
+      missions: {
+        0: {
+          missionId: "lagoon-side-hustle",
+          completed: false,
+          stats: { rentCollectedTotal: 0, rentPaymentsCount: 0, goPasses: 0 },
+        },
+        1: {
+          missionId: "danfo-fleet-starter",
+          completed: false,
+          stats: { rentCollectedTotal: 0, rentPaymentsCount: 0, goPasses: 0 },
+        },
+      },
+      holdings: {
+        ...base.holdings,
+        1: { owner: 0, houses: 0, mortgaged: false },
+      },
+    };
+
+    const { rerender } = render(
+      <GameScreen
+        game={game}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+        online={{ seat: 0, code: "ABC234", send: async () => {} }}
+      />,
+    );
+
+    const panel = screen.getByTestId("secret-mission-panel");
+    expect(within(panel).getByText("Lagoon Side Hustle")).toBeInTheDocument();
+    expect(within(panel).getByText("1 / 2 in set")).toBeInTheDocument();
+    expect(screen.queryByText("Danfo Fleet Starter")).not.toBeInTheDocument();
+
+    // Seat 1 completes their mission: Seat 0 must NOT see Seat 1's mission or private notification.
+    const seat1Completed: GameState = {
+      ...game,
+      missions: {
+        ...game.missions!,
+        1: {
+          missionId: "danfo-fleet-starter",
+          completed: true,
+          stats: { rentCollectedTotal: 0, rentPaymentsCount: 0, goPasses: 0 },
+        },
+      },
+    };
+
+    rerender(
+      <GameScreen
+        game={seat1Completed}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+        online={{ seat: 0, code: "ABC234", send: async () => {} }}
+      />,
+    );
+
+    expect(screen.queryByTestId("mission-complete-notification")).not.toBeInTheDocument();
+    expect(screen.queryByText("Danfo Fleet Starter")).not.toBeInTheDocument();
+
+    // Seat 0 completes their own mission -> private notification appears.
+    const seat0Completed: GameState = {
+      ...seat1Completed,
+      missions: {
+        ...seat1Completed.missions!,
+        0: {
+          missionId: "lagoon-side-hustle",
+          completed: true,
+          stats: { rentCollectedTotal: 0, rentPaymentsCount: 0, goPasses: 0 },
+        },
+      },
+    };
+
+    rerender(
+      <GameScreen
+        game={seat0Completed}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+        online={{ seat: 0, code: "ABC234", send: async () => {} }}
+      />,
+    );
+
+    const notice = await screen.findByTestId("mission-complete-notification");
+    expect(within(notice).getByText(/Lagoon Side Hustle/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Mission complete/)).toBeInTheDocument();
+  });
+
+  it("hides Secret Missions behind a privacy cover in pass-and-play mode until revealed", () => {
+    const base = makeOnlineGame();
+    const game: GameState = {
+      ...base,
+      missions: {
+        0: {
+          missionId: "lagoon-side-hustle",
+          completed: false,
+          stats: { rentCollectedTotal: 0, rentPaymentsCount: 0, goPasses: 0 },
+        },
+        1: {
+          missionId: "danfo-fleet-starter",
+          completed: false,
+          stats: { rentCollectedTotal: 0, rentPaymentsCount: 0, goPasses: 0 },
+        },
+      },
+    };
+
+    const { rerender } = render(
+      <GameScreen game={game} setGame={() => {}} onQuit={() => {}} onNewGame={() => {}} />,
+    );
+
+    const panel = screen.getByTestId("secret-mission-panel");
+    expect(screen.queryByText("Lagoon Side Hustle")).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Reveal Ada's secret mission" }));
+    expect(within(panel).getByText("Lagoon Side Hustle")).toBeInTheDocument();
+
+    // Advancing turn automatically re-locks the Secret Mission card for Tunde.
+    rerender(
+      <GameScreen
+        game={{ ...game, current: 1, turn: 2 }}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+      />,
+    );
+    expect(screen.queryByText("Lagoon Side Hustle")).not.toBeInTheDocument();
+    expect(screen.queryByText("Danfo Fleet Starter")).not.toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "Reveal Tunde's secret mission" }),
+    ).toBeInTheDocument();
+  });
+
+  it("displays Lagos Opportunity pop-up cards, outcome reveals, and the Opportunities dashboard", async () => {
+    const base = makeOnlineGame();
+    const withOffer: GameState = {
+      ...base,
+      round: 2,
+      current: 0,
+      phase: "roll",
+      opportunities: {
+        ...base.opportunities!,
+        available: [
+          {
+            uid: "opp-ui-1",
+            opportunityId: "qm-balogun-resell",
+            scope: "shared",
+            targetPlayerId: null,
+            createdRound: 2,
+            expiresAtRound: 4,
+            respondedBy: [],
+          },
+        ],
+      },
+    };
+
+    const send = vi.fn(async () => {});
+    const { rerender } = render(
+      <GameScreen
+        game={withOffer}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+        online={{ seat: 0, code: "ABC234", send }}
+      />,
+    );
+
+    // Pop-up Opportunity Card renders automatically on active human turn
+    const modal = await screen.findByTestId("opportunity-offer-modal");
+    expect(within(modal).getByText("LAGOS OPPORTUNITY")).toBeInTheDocument();
+    expect(within(modal).getByText("Balogun Lace & Ankara Flip")).toBeInTheDocument();
+
+    // Accept dispatches acceptOpportunity
+    fireEvent.click(within(modal).getByRole("button", { name: /Accept/ }));
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith({ type: "acceptOpportunity", uid: "opp-ui-1" }),
+    );
+
+    // Dashboard shows distinct Available, Committed, and Earned financial breakdown + active investment
+    const dashboard = screen.getByTestId("opportunities-dashboard");
+    expect(within(dashboard).getByTestId("opp-available-cash")).toHaveTextContent("₦1.5M");
+    expect(within(dashboard).getByTestId("opp-committed-cash")).toHaveTextContent("₦0");
+    expect(within(dashboard).getByTestId("opp-total-earned")).toHaveTextContent("₦0");
+
+    // Simulate state after accepting a delayed investment + instant outcome reveal notice
+    const updatedState: GameState = {
+      ...base,
+      round: 2,
+      current: 0,
+      phase: "roll",
+      players: [{ ...base.players[0]!, money: 1420 }, base.players[1]!],
+      opportunities: {
+        ...base.opportunities!,
+        offerSeq: 2,
+        txSeq: 2,
+        noticeSeq: 1,
+        available: [],
+        active: [
+          {
+            uid: "opp-del-1",
+            opportunityId: "biz-yaba-buka",
+            playerId: 0,
+            kind: "delayed",
+            committedAmount: 80,
+            acceptedRound: 2,
+            resolvesAtRound: 4,
+            progress: 0,
+            target: 2,
+          },
+        ],
+        transactions: [
+          {
+            id: 1,
+            playerId: 0,
+            uid: "opp-del-1",
+            title: "Yaba Amala & Buka Pop-Up",
+            type: "invest",
+            amount: -80,
+            round: 2,
+            turn: 3,
+          },
+        ],
+        notices: [
+          {
+            seq: 1,
+            playerId: 0,
+            uid: "opp-ui-1",
+            opportunityId: "qm-balogun-resell",
+            title: "Balogun Lace & Ankara Flip",
+            outcomeType: "instant",
+            status: "won",
+            invested: 60,
+            payout: 110,
+            netChange: 50,
+            summary: "Sold out before afternoon traffic! Instant ₦110k payout.",
+            round: 2,
+            turn: 3,
+          },
+        ],
+      },
+    };
+
+    rerender(
+      <GameScreen
+        game={updatedState}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+        online={{ seat: 0, code: "ABC234", send }}
+      />,
+    );
+
+    const reveal = await screen.findByTestId("opportunity-reveal-modal");
+    expect(within(reveal).getByText("Balogun Lace & Ankara Flip")).toBeInTheDocument();
+    expect(within(reveal).getByText("+₦50k")).toBeInTheDocument();
+    fireEvent.click(within(reveal).getByRole("button", { name: "Continue Game" }));
+
+    expect(within(dashboard).getByTestId("opp-available-cash")).toHaveTextContent("₦1.42M");
+    expect(within(dashboard).getByTestId("opp-committed-cash")).toHaveTextContent("₦80k");
+    expect(within(dashboard).getByText(/Yaba Amala & Buka Pop-Up/)).toBeInTheDocument();
+    expect(within(dashboard).getByText("2 rounds")).toBeInTheDocument();
+
+    fireEvent.click(within(dashboard).getByRole("tab", { name: "Ledger" }));
+    expect(within(dashboard).getByText("-₦80k")).toBeInTheDocument();
+  });
 });

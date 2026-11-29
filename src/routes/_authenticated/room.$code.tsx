@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { tokenOf, type Action } from "@/game/engine";
+import { sanitizeGameStateForViewer } from "@/game/missions";
 import { loadSavedAvatar, saveLocalAvatar } from "@/lib/avatar";
 import { appendChatMessage, cleanChatText, mergeChatMessages, type ChatMessage } from "@/lib/chat";
 import { fallbackPlayerName, type AuthUserLike } from "@/lib/profile";
@@ -610,11 +611,15 @@ function OnlineGame({
     [seat, room.code, send, isHost, onEnd, chat],
   );
   const back = () => navigate({ to: "/online" });
-  if (!room.state) return null;
+  const scopedState = useMemo(
+    () => (room.state ? sanitizeGameStateForViewer(room.state, seat) : null),
+    [room.state, seat],
+  );
+  if (!scopedState) return null;
 
   return (
     <GameScreen
-      game={room.state}
+      game={scopedState}
       setGame={() => {}}
       online={online}
       onQuit={back}

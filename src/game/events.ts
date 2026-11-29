@@ -19,7 +19,7 @@ export interface LagosEvent {
   title: string;
   description: string;
   category: EventCategory;
-  durationRounds: 1 | 2;
+  durationRounds: number;
   effectType: EventEffectType;
   value: number;
   targetGroup?: EventTarget;
@@ -33,7 +33,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Long queues at every filling station! Danfo, BRT, Rail, and Ferry fares jump by 50%.",
     category: "traffic",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "transport",
@@ -45,7 +45,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Torrential downpours flood Admiralty Way and Chevron. Lekki Axis property rents are halved.",
     category: "weather",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 0.5,
     targetGroup: "yellow",
@@ -57,7 +57,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Standstill traffic across the bridge! Commuters pay an extra ₦50k on all tax and toll spaces.",
     category: "traffic",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "tax_modifier",
     value: 50,
     icon: "🚗",
@@ -68,7 +68,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "No light anywhere in Eko! NEPA and Generator utility charges double across the city.",
     category: "power",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 2.0,
     targetGroup: "utility",
@@ -80,7 +80,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Asoebi and jollof everywhere! Earn an extra ₦100k cash spray every time you pass GO.",
     category: "city",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "pass_go_bonus",
     value: 100,
     icon: "🎉",
@@ -91,7 +91,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Traders storm the mainland markets! Mushin, Agege, and Oshodi rents surge by 50%.",
     category: "market",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "lightblue",
@@ -102,7 +102,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Apapa Port Container Congestion",
     description: "Trailers block every terminal route! Transport line fares double city-wide.",
     category: "traffic",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 2.0,
     targetGroup: "transport",
@@ -114,7 +114,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Tax officials inspect every ledger in town. Landing on any tax space costs +₦100k extra.",
     category: "gov",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "tax_modifier",
     value: 100,
     icon: "📋",
@@ -125,7 +125,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Diaspora buyers flood the luxury market! Eko Atlantic and Banana Island rents increase 50%.",
     category: "property",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "darkblue",
@@ -137,7 +137,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Subsidised cement and steel lower house & hotel construction costs by ₦25k city-wide.",
     category: "property",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "building_cost_modifier",
     value: -25,
     icon: "🏗️",
@@ -147,7 +147,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Yabacon Valley Tech Week",
     description: "Founders and investors pack Yaba, Surulere, and Ebute Metta. Rents jump by 50%.",
     category: "market",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "pink",
@@ -158,7 +158,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Ikeja GRA Diplomatic Gala",
     description: "VIP delegations fill Allen Avenue, Maryland, and Ikeja GRA. Rents rise by 50%.",
     category: "city",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "red",
@@ -170,7 +170,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Upgraded bus interchange and stalls boost earnings: collect +₦50k extra when passing GO.",
     category: "market",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "pass_go_bonus",
     value: 50,
     icon: "🛒",
@@ -181,7 +181,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Commercial incentives ease costs on Victoria Island, Ikoyi, and Parkview. Rents drop 25%.",
     category: "gov",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 0.75,
     targetGroup: "green",
@@ -193,7 +193,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Street parades bring huge crowds to Festac, Gbagada, and Magodo. Rents climb by 50%.",
     category: "city",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "orange",
@@ -205,7 +205,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Lagos subsidises Danfo, BRT, Rail, and Ferry rides. All transport station rents are halved.",
     category: "traffic",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 0.5,
     targetGroup: "transport",
@@ -217,7 +217,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Major highway resurfacing disrupts haulage trucks. Building costs increase by +₦50k city-wide.",
     category: "traffic",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "building_cost_modifier",
     value: 50,
     icon: "🚧",
@@ -227,7 +227,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Statewide Security & Estate Levy",
     description: "Upgraded street patrols and lighting add +₦40k to every tax space across Lagos.",
     category: "property",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "tax_modifier",
     value: 40,
     icon: "🛡️",
@@ -238,7 +238,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Sold-out Afrobeats concert packs Yaba & Surulere! Pink district rents surge by 50%.",
     category: "city",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "pink",
@@ -249,7 +249,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Epe Lagoon Trade Festival",
     description: "Booming coastal trade adds an extra +₦75k payout whenever any player passes GO.",
     category: "market",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "pass_go_bonus",
     value: 75,
     icon: "🐟",
@@ -260,7 +260,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "A surprise economic dividend! Every active player receives an immediate ₦100k payout.",
     category: "gov",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "all_players_cash",
     value: 100,
     icon: "💰",
@@ -270,7 +270,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Makoko & Ajegunle Waterfront Revival",
     description: "Tourists flock to Lagoon Side landmarks! Brown property rents rise by 50%.",
     category: "market",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "brown",
@@ -282,7 +282,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Strict traffic enforcement city-wide! Kirikiri Prison bail rises by +₦30k (to ₦80k).",
     category: "gov",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "jail_fee_modifier",
     value: 30,
     icon: "🚨",
@@ -293,7 +293,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Waterfront redevelopment boosts The Island demand! Green property rents rise by 40%.",
     category: "property",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.4,
     targetGroup: "green",
@@ -304,7 +304,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     title: "Ikoyi Club Golf Classic",
     description: "High society gathers in town. Eko Atlantic and Banana Island rents rise by 50%.",
     category: "city",
-    durationRounds: 1,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.5,
     targetGroup: "darkblue",
@@ -316,7 +316,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Speculators drive up land values! Unowned property purchase prices increase by 20% city-wide.",
     category: "property",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "property_value_modifier",
     value: 1.2,
     icon: "📈",
@@ -327,7 +327,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "New land permits reduce acquisition costs! Buy unowned properties for 20% off city-wide.",
     category: "gov",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "property_value_modifier",
     value: 0.8,
     icon: "🏷️",
@@ -338,7 +338,7 @@ export const LAGOS_EVENTS: LagosEvent[] = [
     description:
       "Tourists pack every corner of Lagos! All property, transport, and utility rents increase by 25%.",
     category: "city",
-    durationRounds: 2,
+    durationRounds: 6,
     effectType: "rent_multiplier",
     value: 1.25,
     icon: "✨",
