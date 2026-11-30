@@ -16,8 +16,23 @@ import { Label } from "@/components/ui/label";
 import { tokenOf, type Action } from "@/game/engine";
 import { sanitizeGameStateForViewer } from "@/game/missions";
 import { loadSavedAvatar, saveLocalAvatar } from "@/lib/avatar";
-import { appendChatMessage, cleanChatText, mergeChatMessages, type ChatMessage } from "@/lib/chat";
+import {
+  appendChatMessage,
+  cleanChatText,
+  isPlayerMentioned,
+  mergeChatMessages,
+  type ChatMessage,
+  type ChatParticipant,
+} from "@/lib/chat";
+import {
+  collectIncomingChatMessages,
+  isChatNotificationsEnabled,
+  requestChatNotificationPermission,
+  showChatDeviceNotification,
+} from "@/lib/chat-notifications";
 import { fallbackPlayerName, type AuthUserLike } from "@/lib/profile";
+import { cleanName } from "@/lib/rooms";
+import { playSound, unlockAudio } from "@/lib/sounds";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import {
   isAuthFailure,
@@ -191,9 +206,79 @@ function useRoomChat(
     [serverChat, liveMessages],
   );
 
+  const players = useMemo<ChatParticipant[]>(
+    () =>
+      (room?.players ?? []).map((p) => ({
+        seat: p.seat,
+        name: cleanName(p.display_name),
+        avatar: p.avatar,
+      })),
+    [room?.players],
+  );
+
+  const seenChatIdsRef = useRef<Set<string>>(new Set());
+  const chatHydratedForRoomRef = useRef<string | null>(null);
+  const permissionRequestedRef = useRef(false);
+
+  // Default to requesting/allowing device chat notifications as soon as the player enters a room.
+  useEffect(() => {
+    if (!roomId || !isChatNotificationsEnabled()) return;
+    const maybeRequest = () => {
+      if (permissionRequestedRef.current) return;
+      permissionRequestedRef.current = true;
+      void requestChatNotificationPermission();
+    };
+    maybeRequest();
+    const onFirstGesture = () => {
+      unlockAudio();
+      void requestChatNotificationPermission();
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("keydown", onFirstGesture);
+    };
+    window.addEventListener("pointerdown", onFirstGesture, { passive: true });
+    window.addEventListener("keydown", onFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("keydown", onFirstGesture);
+    };
+  }, [roomId]);
+
+  useEffect(() => {
+    if (!roomId) {
+      seenChatIdsRef.current.clear();
+      chatHydratedForRoomRef.current = null;
+      return;
+    }
+
+    if (chatHydratedForRoomRef.current !== roomId) {
+      // Mark pre-existing room history as seen on initial load without replaying old chimes/popups.
+      seenChatIdsRef.current = new Set(messages.map((m) => m.id));
+      chatHydratedForRoomRef.current = roomId;
+      return;
+    }
+
+    const incoming = collectIncomingChatMessages(seenChatIdsRef.current, messages, mySeat);
+    if (incoming.length === 0) return;
+
+    const anyMention = incoming.some((m) => isPlayerMentioned(m.text, myName, players));
+    playSound(anyMention ? "chatMention" : "chat");
+
+    for (const msg of incoming) {
+      const mentionedMe = isPlayerMentioned(msg.text, myName, players);
+      showChatDeviceNotification({
+        message: msg,
+        roomCode,
+        mentionedMe,
+      });
+      if (mentionedMe) {
+        toast.info(`${msg.sender} tagged you: “${msg.text}”`);
+      }
+    }
+  }, [roomId, roomCode, messages, mySeat, myName, players]);
+
   return useMemo(
-    () => ({ messages, onSend, sending: pendingCount > 0 }),
-    [messages, onSend, pendingCount],
+    () => ({ messages, onSend, sending: pendingCount > 0, players }),
+    [messages, onSend, pendingCount, players],
   );
 }
 
@@ -524,6 +609,8 @@ function Lobby({
             title="Lobby chat"
             messages={chat.messages}
             viewerSeat={viewerSeat}
+            viewerName={room.players.find((p) => p.seat === viewerSeat)?.display_name}
+            players={chat.players}
             onSend={chat.onSend}
             sending={chat.sending}
           />

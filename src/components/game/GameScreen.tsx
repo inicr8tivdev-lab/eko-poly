@@ -649,6 +649,11 @@ export function GameScreen({
               <OnlineChat
                 messages={online.chat.messages}
                 viewerSeat={online.seat}
+                viewerName={playerAt(game, online.seat).name}
+                players={
+                  online.chat.players ??
+                  game.players.map((p) => ({ seat: p.id, name: p.name, avatar: p.avatar }))
+                }
                 onSend={online.chat.onSend}
                 sending={online.chat.sending}
               />
@@ -677,6 +682,11 @@ export function GameScreen({
               autoFocus
               messages={online.chat.messages}
               viewerSeat={online.seat}
+              viewerName={playerAt(game, online.seat).name}
+              players={
+                online.chat.players ??
+                game.players.map((p) => ({ seat: p.id, name: p.name, avatar: p.avatar }))
+              }
               onSend={online.chat.onSend}
               sending={online.chat.sending}
               onClose={() => setChatOpen(false)}

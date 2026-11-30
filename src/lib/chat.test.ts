@@ -56,4 +56,47 @@ describe("online chat helpers", () => {
       msg("m3", "Optimistic", 1),
     ]);
   });
+
+  it("detects active @mentions, filters players, and inserts @PlayerName cleanly", async () => {
+    const { applyMention, filterMentionCandidates, findActiveMention } = await import("./chat");
+    const players = [
+      { seat: 0, name: "Ada" },
+      { seat: 1, name: "Chief Emeka" },
+      { seat: 2, name: "Tunde" },
+    ];
+
+    const match = findActiveMention("Hey @ch", 7);
+    expect(match).toEqual({ start: 4, end: 7, query: "ch" });
+    expect(findActiveMention("email@test.com", 14)).toBeNull();
+
+    const filtered = filterMentionCandidates(players, match!.query, 0);
+    expect(filtered.map((p) => p.name)).toEqual(["Chief Emeka"]);
+
+    // Self is ranked after other players when query is empty
+    expect(filterMentionCandidates(players, "", 0).map((p) => p.seat)).toEqual([1, 2, 0]);
+
+    const applied = applyMention("Hey @ch", match!, "Chief Emeka");
+    expect(applied).toEqual({ text: "Hey @Chief Emeka ", cursor: 17 });
+  });
+
+  it("segments @mentions (including multi-word names) and detects tagged player", async () => {
+    const { isPlayerMentioned, segmentChatMentions } = await import("./chat");
+    const players = [
+      { seat: 0, name: "Ada" },
+      { seat: 1, name: "Chief Emeka" },
+    ];
+
+    const segments = segmentChatMentions("Oya @Chief Emeka, pay @Ada!", players);
+    expect(segments).toEqual([
+      { text: "Oya " },
+      { text: "@Chief Emeka", mentionSeat: 1, mentionName: "Chief Emeka" },
+      { text: ", pay " },
+      { text: "@Ada", mentionSeat: 0, mentionName: "Ada" },
+      { text: "!" },
+    ]);
+
+    expect(isPlayerMentioned("Oya @Chief Emeka, pay!", "Chief Emeka", players)).toBe(true);
+    expect(isPlayerMentioned("Oya @chief emeka, pay!", "Chief Emeka", players)).toBe(true);
+    expect(isPlayerMentioned("Oya @Chief Emeka, pay!", "Ada", players)).toBe(false);
+  });
 });

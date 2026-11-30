@@ -43,13 +43,20 @@ function makeAudioMock() {
     createBufferSource: vi.fn(() => bufferSrc),
     createBiquadFilter: vi.fn(() => filter),
   };
+  activeCtx = ctx;
   return { ctx, start };
 }
+
+let activeCtx: ReturnType<typeof makeAudioMock>["ctx"] | null = null;
 
 describe("sounds", () => {
   beforeEach(() => {
     window.localStorage.clear();
     clearPendingSounds();
+    if (activeCtx) {
+      activeCtx.state = "closed";
+      activeCtx = null;
+    }
     vi.restoreAllMocks();
   });
 
@@ -100,5 +107,27 @@ describe("sounds", () => {
     // Player 2 rolls 1 -> lands on Ada's Mushin and pays rent
     const s4 = reduce(s3, { type: "roll", dice: [0, 1] });
     expect(detectGameSounds(s3, s4)).toEqual(["rent"]);
+  });
+
+  it("plays pleasant chimes for chat messages and @mentions when sound is enabled", () => {
+    const { ctx, start } = makeAudioMock();
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(function () {
+        return ctx;
+      }),
+    );
+
+    playSound("chat");
+    expect(start).toHaveBeenCalledTimes(4);
+
+    start.mockClear();
+    playSound("chatMention");
+    expect(start).toHaveBeenCalledTimes(4);
+
+    start.mockClear();
+    setSoundEnabled(false);
+    playSound("chat");
+    expect(start).not.toHaveBeenCalled();
   });
 });
