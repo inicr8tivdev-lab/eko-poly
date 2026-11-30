@@ -20,6 +20,9 @@ export type SoundEffect =
   | "chat"
   | "chatMention";
 
+export const CHAT_NOTIFICATION_SOUND_SRC =
+  "/assets/aistudio/freepalestine_loverespect-notification-message-60-602592_9b36178c.mp3";
+
 const STORAGE_KEY = "ekopoly-sound-v1";
 
 let audioCtx: AudioContext | null = null;
@@ -130,8 +133,47 @@ function noiseTap(
   src.start(now);
 }
 
+function playChatFallbackChime(mention: boolean): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  if (mention) {
+    tone(ctx, 783.99, 0, 0.12, { type: "sine", gain: 0.12 });
+    tone(ctx, 987.77, 0.07, 0.14, { type: "sine", gain: 0.13 });
+    tone(ctx, 1318.51, 0.14, 0.28, { type: "sine", gain: 0.15 });
+    tone(ctx, 2637.02, 0.14, 0.18, { type: "triangle", gain: 0.03 });
+    return;
+  }
+  tone(ctx, 783.99, 0, 0.14, { type: "sine", gain: 0.12 });
+  tone(ctx, 1567.98, 0, 0.09, { type: "triangle", gain: 0.03 });
+  tone(ctx, 1046.5, 0.085, 0.24, { type: "sine", gain: 0.14 });
+  tone(ctx, 2093.0, 0.085, 0.16, { type: "triangle", gain: 0.03 });
+}
+
 export function playSound(effect: SoundEffect): void {
   if (!isSoundEnabled()) return;
+
+  if (effect === "chat" || effect === "chatMention") {
+    const isMention = effect === "chatMention";
+    try {
+      if (typeof window !== "undefined" && typeof Audio !== "undefined") {
+        const audio = new Audio(CHAT_NOTIFICATION_SOUND_SRC);
+        audio.volume = isMention ? 1 : 0.85;
+        const p = audio.play();
+        if (p && typeof p.catch === "function") {
+          void p.catch(() => playChatFallbackChime(isMention));
+        }
+        return;
+      }
+    } catch {
+      // fall through to Web Audio chime fallback
+    }
+    playChatFallbackChime(isMention);
+    return;
+  }
+
   const ctx = getAudioContext();
   if (!ctx) return;
   if (ctx.state === "suspended") {
@@ -266,20 +308,6 @@ export function playSound(effect: SoundEffect): void {
       tone(ctx, 1046.5, 0.3, 0.16, { type: "sine", gain: 0.18 });
       tone(ctx, 783.99, 0.46, 0.11, { type: "triangle", gain: 0.15 });
       tone(ctx, 1046.5, 0.57, 0.35, { type: "sine", gain: 0.2 });
-      return;
-    case "chat":
-      // Warm glassy two-note marimba chime (G5 -> C6)
-      tone(ctx, 783.99, 0, 0.14, { type: "sine", gain: 0.12 });
-      tone(ctx, 1567.98, 0, 0.09, { type: "triangle", gain: 0.03 });
-      tone(ctx, 1046.5, 0.085, 0.24, { type: "sine", gain: 0.14 });
-      tone(ctx, 2093.0, 0.085, 0.16, { type: "triangle", gain: 0.03 });
-      return;
-    case "chatMention":
-      // Bright three-note chime when someone @tags you (G5 -> B5 -> E6)
-      tone(ctx, 783.99, 0, 0.12, { type: "sine", gain: 0.12 });
-      tone(ctx, 987.77, 0.07, 0.14, { type: "sine", gain: 0.13 });
-      tone(ctx, 1318.51, 0.14, 0.28, { type: "sine", gain: 0.15 });
-      tone(ctx, 2637.02, 0.14, 0.18, { type: "triangle", gain: 0.03 });
       return;
   }
 }

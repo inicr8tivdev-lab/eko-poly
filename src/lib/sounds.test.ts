@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createGame, reduce } from "@/game/engine";
 import {
+  CHAT_NOTIFICATION_SOUND_SRC,
   clearPendingSounds,
   detectGameSounds,
   isSoundEnabled,
@@ -57,6 +58,7 @@ describe("sounds", () => {
       activeCtx.state = "closed";
       activeCtx = null;
     }
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -109,7 +111,7 @@ describe("sounds", () => {
     expect(detectGameSounds(s3, s4)).toEqual(["rent"]);
   });
 
-  it("plays pleasant chimes for chat messages and @mentions when sound is enabled", () => {
+  it("plays the custom notification MP3 for chat messages and @mentions, with chime fallback", async () => {
     const { ctx, start } = makeAudioMock();
     vi.stubGlobal(
       "AudioContext",
@@ -118,16 +120,44 @@ describe("sounds", () => {
       }),
     );
 
+    const played: Array<{ src: string; volume: number }> = [];
+    const playMock = vi.fn(() => Promise.resolve());
+    class MockAudio {
+      src: string;
+      volume = 1;
+      play = playMock;
+      constructor(src: string) {
+        this.src = src;
+        played.push(this);
+      }
+    }
+    vi.stubGlobal("Audio", MockAudio);
+
     playSound("chat");
-    expect(start).toHaveBeenCalledTimes(4);
+    expect(played).toHaveLength(1);
+    expect(played[0]?.src).toBe(CHAT_NOTIFICATION_SOUND_SRC);
+    expect(played[0]?.volume).toBe(0.85);
+    expect(playMock).toHaveBeenCalledTimes(1);
 
-    start.mockClear();
     playSound("chatMention");
+    expect(played).toHaveLength(2);
+    expect(played[1]?.src).toBe(CHAT_NOTIFICATION_SOUND_SRC);
+    expect(played[1]?.volume).toBe(1);
+    expect(playMock).toHaveBeenCalledTimes(2);
+
+    // If browser blocks Audio.play(), fall back to synthesized chime
+    playMock.mockImplementationOnce(() => Promise.reject(new Error("blocked")));
+    playSound("chat");
+    await Promise.resolve();
+    await Promise.resolve();
     expect(start).toHaveBeenCalledTimes(4);
 
+    // Muted skips both Audio and fallback
+    playMock.mockClear();
     start.mockClear();
     setSoundEnabled(false);
     playSound("chat");
+    expect(playMock).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
   });
 });

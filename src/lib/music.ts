@@ -1,21 +1,51 @@
 const MUSIC_STORAGE_KEY = "ekopoly-music-v1";
+const MUSIC_VOLUME_STORAGE_KEY = "ekopoly-music-volume-v1";
 export const MUSIC_TRACK_SRC =
   "/assets/aistudio/vadim_makes_sound-atlas-nigeria-560364_1ade5cc5.mp3";
-const MUSIC_VOLUME = 0.35;
+
+export type MusicVolumeLevel = "low" | "mid" | "high";
+
+export const DEFAULT_MUSIC_VOLUME_LEVEL: MusicVolumeLevel = "mid";
+
+export const MUSIC_VOLUME_LEVELS: readonly {
+  level: MusicVolumeLevel;
+  label: string;
+  volume: number;
+}[] = [
+  { level: "low", label: "Low", volume: 0.14 },
+  { level: "mid", label: "Mid", volume: 0.35 },
+  { level: "high", label: "High", volume: 0.65 },
+];
 
 type MusicListener = (enabled: boolean) => void;
+type VolumeListener = (level: MusicVolumeLevel) => void;
 
 const listeners = new Set<MusicListener>();
+const volumeListeners = new Set<VolumeListener>();
 
 let audioEl: HTMLAudioElement | null = null;
 let isPlaying = false;
 let gestureListenersAttached = false;
 let visibilityListenerAttached = false;
 
+function isValidVolumeLevel(value: string | null): value is MusicVolumeLevel {
+  return value === "low" || value === "mid" || value === "high";
+}
+
 function notifyListeners(enabled: boolean): void {
   for (const listener of listeners) {
     try {
       listener(enabled);
+    } catch {
+      /* ignore subscriber errors */
+    }
+  }
+}
+
+function notifyVolumeListeners(level: MusicVolumeLevel): void {
+  for (const listener of volumeListeners) {
+    try {
+      listener(level);
     } catch {
       /* ignore subscriber errors */
     }
@@ -29,6 +59,13 @@ export function subscribeMusic(listener: MusicListener): () => void {
   };
 }
 
+export function subscribeMusicVolume(listener: VolumeListener): () => void {
+  volumeListeners.add(listener);
+  return () => {
+    volumeListeners.delete(listener);
+  };
+}
+
 export function isMusicEnabled(): boolean {
   if (typeof window === "undefined") return true;
   try {
@@ -38,13 +75,44 @@ export function isMusicEnabled(): boolean {
   }
 }
 
+export function getMusicVolumeLevel(): MusicVolumeLevel {
+  if (typeof window === "undefined") return DEFAULT_MUSIC_VOLUME_LEVEL;
+  try {
+    const raw = window.localStorage.getItem(MUSIC_VOLUME_STORAGE_KEY);
+    return isValidVolumeLevel(raw) ? raw : DEFAULT_MUSIC_VOLUME_LEVEL;
+  } catch {
+    return DEFAULT_MUSIC_VOLUME_LEVEL;
+  }
+}
+
+export function getMusicVolumeValue(level: MusicVolumeLevel = getMusicVolumeLevel()): number {
+  return MUSIC_VOLUME_LEVELS.find((entry) => entry.level === level)?.volume ?? 0.35;
+}
+
+export function setMusicVolumeLevel(level: MusicVolumeLevel): void {
+  const safeLevel: MusicVolumeLevel = isValidVolumeLevel(level)
+    ? level
+    : DEFAULT_MUSIC_VOLUME_LEVEL;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(MUSIC_VOLUME_STORAGE_KEY, safeLevel);
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+  if (audioEl) {
+    audioEl.volume = getMusicVolumeValue(safeLevel);
+  }
+  notifyVolumeListeners(safeLevel);
+}
+
 function getOrCreateAudio(): HTMLAudioElement | null {
   if (typeof window === "undefined" || typeof Audio === "undefined") return null;
   if (!audioEl) {
     audioEl = new Audio(MUSIC_TRACK_SRC);
     audioEl.loop = true;
     audioEl.preload = "auto";
-    audioEl.volume = MUSIC_VOLUME;
+    audioEl.volume = getMusicVolumeValue();
   }
   return audioEl;
 }
@@ -122,7 +190,7 @@ export function startMusic(): void {
   }
 
   isPlaying = true;
-  audio.volume = MUSIC_VOLUME;
+  audio.volume = getMusicVolumeValue();
 
   if (typeof document !== "undefined" && document.hidden) return;
   tryPlayAudio(audio);

@@ -90,4 +90,42 @@ describe("music preference and track playback", () => {
     expect(playMock).toHaveBeenCalledTimes(2);
     stopMusic();
   });
+
+  it("defaults background music volume to mid and updates live audio volume for low, mid, and high", async () => {
+    const {
+      getMusicVolumeLevel,
+      getMusicVolumeValue,
+      initStartupMusic,
+      setMusicVolumeLevel,
+      subscribeMusicVolume,
+    } = await import("./music");
+
+    expect(getMusicVolumeLevel()).toBe("mid");
+    expect(getMusicVolumeValue()).toBe(0.35);
+
+    const cleanup = initStartupMusic();
+    expect(createdAudio[0]?.volume).toBe(0.35);
+
+    const listener = vi.fn();
+    const unsub = subscribeMusicVolume(listener);
+
+    setMusicVolumeLevel("low");
+    expect(getMusicVolumeLevel()).toBe("low");
+    expect(window.localStorage.getItem("ekopoly-music-volume-v1")).toBe("low");
+    expect(createdAudio[0]?.volume).toBe(0.14);
+
+    setMusicVolumeLevel("high");
+    expect(getMusicVolumeLevel()).toBe("high");
+    expect(window.localStorage.getItem("ekopoly-music-volume-v1")).toBe("high");
+    expect(createdAudio[0]?.volume).toBe(0.65);
+
+    unsub();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenNthCalledWith(1, "low");
+    expect(listener).toHaveBeenNthCalledWith(2, "high");
+
+    window.localStorage.setItem("ekopoly-music-volume-v1", "invalid");
+    expect(getMusicVolumeLevel()).toBe("mid");
+    cleanup();
+  });
 });
