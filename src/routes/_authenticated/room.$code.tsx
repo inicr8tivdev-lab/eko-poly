@@ -8,7 +8,11 @@ import { toast } from "sonner";
 import { AvatarPicker } from "@/components/game/AvatarPicker";
 import { AvatarCircle } from "@/components/game/PlayerAvatar";
 import { GameScreen, type OnlinePlay } from "@/components/game/GameScreen";
-import { OnlineChat, type OnlineChatConfig } from "@/components/game/OnlineChat";
+import {
+  OnlineChat,
+  type ChatSendInput,
+  type OnlineChatConfig,
+} from "@/components/game/OnlineChat";
 import { OnlineHeader } from "@/components/online/OnlineHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,11 +22,15 @@ import { sanitizeGameStateForViewer } from "@/game/missions";
 import { loadSavedAvatar, saveLocalAvatar } from "@/lib/avatar";
 import {
   appendChatMessage,
+  applyReadReceiptsToMessages,
   cleanChatText,
+  formatVoiceNoteSummary,
   isPlayerMentioned,
   mergeChatMessages,
+  sanitizeVoiceNote,
   type ChatMessage,
   type ChatParticipant,
+  type ChatVoiceNote,
 } from "@/lib/chat";
 import {
   collectIncomingChatMessages,
@@ -47,6 +55,7 @@ import {
   endRoom,
   joinRoom,
   leaveRoom,
+  markChatRead,
   sendChatMessage,
   sendMove,
   startRoom,
@@ -117,12 +126,30 @@ function useRoomChat(
 ): OnlineChatConfig {
   const queryClient = useQueryClient();
   const sendChat = useServerFn(sendChatMessage);
+  const markReadFn = useServerFn(markChatRead);
   const [liveMessages, setLiveMessages] = useState<ChatMessage[]>([]);
+  const [liveReads, setLiveReads] = useState<Record<string, number[]>>({});
   const [pendingCount, setPendingCount] = useState(0);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const roomId = room?.id;
   const roomCode = room?.code;
   const serverChat = room?.chat;
+
+  const recordReads = useCallback((seat: number, messageIds: readonly string[]) => {
+    if (!Number.isInteger(seat) || seat < 0 || messageIds.length === 0) return;
+    setLiveReads((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of messageIds) {
+        const cur = next[id] ?? [];
+        if (!cur.includes(seat)) {
+          next[id] = [...cur, seat];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
 
   useEffect(() => {
     if (!roomId || !isSupabaseConfigured()) {
@@ -134,16 +161,41 @@ function useRoomChat(
       .on("broadcast", { event: "chat:message" }, ({ payload }) => {
         if (!payload || typeof payload !== "object") return;
         const p = payload as Partial<ChatMessage>;
+        const voiceNote = p.voiceNote !== undefined ? sanitizeVoiceNote(p.voiceNote) : undefined;
+        const text =
+          typeof p.text === "string"
+            ? p.text
+            : voiceNote
+              ? formatVoiceNoteSummary(voiceNote.durationSec)
+              : "";
         if (
           typeof p.id !== "string" ||
           typeof p.seat !== "number" ||
           typeof p.sender !== "string" ||
-          typeof p.text !== "string" ||
-          typeof p.sentAt !== "string"
+          typeof p.sentAt !== "string" ||
+          (!text && !voiceNote)
         ) {
           return;
         }
-        setLiveMessages((prev) => appendChatMessage(prev, p as ChatMessage));
+        const incoming: ChatMessage = {
+          id: p.id,
+          seat: p.seat,
+          sender: p.sender,
+          text,
+          sentAt: p.sentAt,
+          ...(Array.isArray(p.readBy) ? { readBy: p.readBy } : {}),
+          ...(voiceNote ? { voiceNote } : {}),
+        };
+        setLiveMessages((prev) => appendChatMessage(prev, incoming));
+      })
+      .on("broadcast", { event: "chat:read" }, ({ payload }) => {
+        if (!payload || typeof payload !== "object") return;
+        const p = payload as { seat?: unknown; messageIds?: unknown };
+        if (typeof p.seat !== "number" || !Array.isArray(p.messageIds)) return;
+        const ids = p.messageIds.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        recordReads(p.seat, ids);
       })
       .subscribe();
     channelRef.current = channel;
@@ -151,34 +203,67 @@ function useRoomChat(
       channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [roomId]);
+  }, [roomId, recordReads]);
 
   useEffect(() => {
     if (!serverChat?.length) return;
-    const serverIds = new Set(serverChat.map((m) => m.id));
+    const serverById = new Map(serverChat.map((m) => [m.id, m]));
     setLiveMessages((prev) => {
-      const filtered = prev.filter((m) => !serverIds.has(m.id));
+      const filtered = prev.filter((m) => !serverById.has(m.id));
       return filtered.length === prev.length ? prev : filtered;
+    });
+    setLiveReads((prev) => {
+      let changed = false;
+      const next: Record<string, number[]> = {};
+      for (const [id, seats] of Object.entries(prev)) {
+        const serverReads = serverById.get(id)?.readBy ?? [];
+        const remaining = seats.filter((s) => !serverReads.includes(s));
+        if (remaining.length > 0) {
+          next[id] = remaining;
+        }
+        if (remaining.length !== seats.length) {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
     });
   }, [serverChat]);
 
   const onSend = useCallback(
-    async (raw: string) => {
+    async (input: ChatSendInput) => {
       if (!roomId || !roomCode) return;
-      const text = cleanChatText(raw);
-      if (!text) return;
+      const rawText = typeof input === "string" ? input : (input.text ?? "");
+      const text = cleanChatText(rawText);
+      const voiceNote =
+        typeof input === "string" || input.voiceNote === undefined
+          ? undefined
+          : sanitizeVoiceNote(input.voiceNote);
+      if (typeof input !== "string" && input.voiceNote !== undefined && !voiceNote) {
+        toast.error("Voice note is invalid or too long (20s max).");
+        return;
+      }
+      if (!text && !voiceNote) return;
+
       const clientId = crypto.randomUUID();
       const optimistic: ChatMessage = {
         id: clientId,
         seat: mySeat ?? 0,
         sender: myName ?? "Player",
-        text,
+        text: text || formatVoiceNoteSummary(voiceNote!.durationSec),
         sentAt: new Date().toISOString(),
+        ...(voiceNote ? { voiceNote } : {}),
       };
       setLiveMessages((prev) => appendChatMessage(prev, optimistic));
       setPendingCount((c) => c + 1);
       try {
-        const res = await sendChat({ data: { gameId: roomId, text, clientId } });
+        const res = await sendChat({
+          data: {
+            gameId: roomId,
+            text,
+            clientId,
+            ...(voiceNote ? { voiceNote } : {}),
+          },
+        });
         if (!res.ok) {
           setLiveMessages((prev) => prev.filter((m) => m.id !== clientId));
           toast.error(res.error);
@@ -201,19 +286,47 @@ function useRoomChat(
     [roomId, roomCode, mySeat, myName, sendChat, queryClient],
   );
 
+  const onMarkRead = useCallback(
+    async (messageIds: string[]) => {
+      if (!roomId || !roomCode || mySeat === undefined || messageIds.length === 0) return;
+      recordReads(mySeat, messageIds);
+      if (channelRef.current) {
+        void channelRef.current
+          .send({
+            type: "broadcast",
+            event: "chat:read",
+            payload: { seat: mySeat, messageIds },
+          })
+          .catch(() => {});
+      }
+      try {
+        const res = await markReadFn({ data: { gameId: roomId, messageIds } });
+        if (res.ok && res.messageIds.length > 0) {
+          void queryClient.invalidateQueries({ queryKey: ["room", roomCode] });
+        }
+      } catch {
+        /* next poll or subsequent read will sync */
+      }
+    },
+    [roomId, roomCode, mySeat, recordReads, markReadFn, queryClient],
+  );
+
   const messages = useMemo(
-    () => mergeChatMessages(serverChat ?? [], liveMessages),
-    [serverChat, liveMessages],
+    () => applyReadReceiptsToMessages(mergeChatMessages(serverChat ?? [], liveMessages), liveReads),
+    [serverChat, liveMessages, liveReads],
   );
 
   const players = useMemo<ChatParticipant[]>(
     () =>
-      (room?.players ?? []).map((p) => ({
-        seat: p.seat,
-        name: cleanName(p.display_name),
-        avatar: p.avatar,
-      })),
-    [room?.players],
+      (room?.players ?? []).map((p) => {
+        const statePlayer = room?.state?.players?.find((sp) => sp.id === p.seat);
+        return {
+          seat: p.seat,
+          name: cleanName(p.display_name),
+          avatar: p.avatar ?? statePlayer?.avatar ?? null,
+        };
+      }),
+    [room?.players, room?.state?.players],
   );
 
   const seenChatIdsRef = useRef<Set<string>>(new Set());
@@ -277,8 +390,8 @@ function useRoomChat(
   }, [roomId, roomCode, messages, mySeat, myName, players]);
 
   return useMemo(
-    () => ({ messages, onSend, sending: pendingCount > 0, players }),
-    [messages, onSend, pendingCount, players],
+    () => ({ messages, onSend, onMarkRead, sending: pendingCount > 0, players }),
+    [messages, onSend, onMarkRead, pendingCount, players],
   );
 }
 
@@ -612,6 +725,7 @@ function Lobby({
             viewerName={room.players.find((p) => p.seat === viewerSeat)?.display_name}
             players={chat.players}
             onSend={chat.onSend}
+            onMarkRead={chat.onMarkRead}
             sending={chat.sending}
           />
         </div>

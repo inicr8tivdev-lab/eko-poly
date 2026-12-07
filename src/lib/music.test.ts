@@ -128,4 +128,21 @@ describe("music preference and track playback", () => {
     expect(getMusicVolumeLevel()).toBe("mid");
     cleanup();
   });
+
+  it("ducks music during voice note playback and mutes during recording, then restores level", async () => {
+    const { initStartupMusic, setMusicDucking, setMusicVolumeLevel } = await import("./music");
+    const cleanup = initStartupMusic();
+    setMusicVolumeLevel("high");
+    expect(createdAudio[0]?.volume).toBe(0.65);
+
+    setMusicDucking("play");
+    expect(createdAudio[0]?.volume).toBe(0.05);
+
+    setMusicDucking("record");
+    expect(createdAudio[0]?.volume).toBe(0);
+
+    setMusicDucking("none");
+    expect(createdAudio[0]?.volume).toBe(0.65);
+    cleanup();
+  });
 });

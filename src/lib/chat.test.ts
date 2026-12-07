@@ -99,4 +99,117 @@ describe("online chat helpers", () => {
     expect(isPlayerMentioned("Oya @chief emeka, pay!", "Chief Emeka", players)).toBe(true);
     expect(isPlayerMentioned("Oya @Chief Emeka, pay!", "Ada", players)).toBe(false);
   });
+
+  it("tracks read receipts per seat, merges readBy unions, and resolves reader icons", async () => {
+    const {
+      applyReadReceiptsToMessages,
+      collectUnreadChatMessageIds,
+      extractChatMessages,
+      getMessageReaders,
+      markMessagesReadBySeat,
+      mergeChatMessages,
+    } = await import("./chat");
+
+    const players = [
+      { seat: 0, name: "Ada", avatar: "🦁" },
+      { seat: 1, name: "Tunde", avatar: null },
+      { seat: 2, name: "Bisi", avatar: "👑" },
+    ];
+
+    const list: ChatMessage[] = [
+      msg("m1", "Hello table", 0),
+      msg("m2", "On my way!", 1),
+      { ...msg("m3", "Roll dice", 0), readBy: [1] },
+    ];
+
+    // Seat 1 reads all messages (should ignore m2 authored by seat 1 and already-read m3)
+    const { next: afterSeat1, changedIds } = markMessagesReadBySeat(list, 1);
+    expect(changedIds).toEqual(["m1"]);
+    expect(afterSeat1[0]?.readBy).toEqual([1]);
+    expect(afterSeat1[1]?.readBy).toBeUndefined();
+
+    // Idempotent second call keeps same array reference
+    const repeat = markMessagesReadBySeat(afterSeat1, 1);
+    expect(repeat.changedIds).toEqual([]);
+    expect(repeat.next).toBe(afterSeat1);
+
+    // Collects unread message IDs only for messages from other seats
+    expect(collectUnreadChatMessageIds(afterSeat1, 2)).toEqual(["m1", "m2", "m3"]);
+    expect(collectUnreadChatMessageIds(afterSeat1, 1)).toEqual([]);
+
+    // Merges readBy across server + live messages and live receipt map
+    const merged = mergeChatMessages(
+      [{ ...msg("m1", "Hello table", 0), readBy: [1] }],
+      [{ ...msg("m1", "Hello table", 0), readBy: [2] }],
+    );
+    expect(merged[0]?.readBy).toEqual([1, 2]);
+
+    const withLive = applyReadReceiptsToMessages(list, { m1: [2, 0] });
+    expect(getMessageReaders(withLive[0]!, players).map((p) => p.name)).toEqual(["Bisi"]);
+
+    const extracted = extractChatMessages({
+      chat: [{ ...msg("m1", "Hello", 0), readBy: [1, -1, 1, 2] }],
+    });
+    expect(extracted[0]?.readBy).toEqual([1, 2]);
+  });
+
+  it("sanitizes voice notes, formats durations, and preserves voiceNote in extract/merge", async () => {
+    const {
+      MAX_VOICE_NOTE_DATA_URL_LENGTH,
+      formatVoiceDuration,
+      formatVoiceNoteSummary,
+      isVoiceNoteAutoSummary,
+      sanitizeVoiceNote,
+    } = await import("./chat");
+
+    expect(formatVoiceDuration(0)).toBe("0:00");
+    expect(formatVoiceDuration(4.4)).toBe("0:04");
+    expect(formatVoiceDuration(20)).toBe("0:20");
+    expect(formatVoiceNoteSummary(6)).toBe("Voice note (0:06)");
+    expect(isVoiceNoteAutoSummary("Voice note (0:06)")).toBe(true);
+    expect(isVoiceNoteAutoSummary("Pay up! (0:06)")).toBe(false);
+
+    const validUrl = "data:audio/webm;codecs=opus;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibQ==";
+    expect(
+      sanitizeVoiceNote({
+        dataUrl: validUrl,
+        durationSec: 4.37,
+        waveform: [5, 42.6, 150],
+      }),
+    ).toEqual({
+      dataUrl: validUrl,
+      durationSec: 4.4,
+      waveform: [8, 43, 100],
+    });
+
+    // Rejects non-audio MIME, oversized payloads, or invalid durations
+    expect(
+      sanitizeVoiceNote({ dataUrl: "data:text/html;base64,AAAA", durationSec: 2 }),
+    ).toBeUndefined();
+    expect(
+      sanitizeVoiceNote({
+        dataUrl: `data:audio/webm;base64,${"A".repeat(MAX_VOICE_NOTE_DATA_URL_LENGTH)}`,
+        durationSec: 3,
+      }),
+    ).toBeUndefined();
+    expect(sanitizeVoiceNote({ dataUrl: validUrl, durationSec: 25 })).toBeUndefined();
+    expect(sanitizeVoiceNote({ dataUrl: validUrl, durationSec: 0.1 })).toBeUndefined();
+
+    const voiceMsg: ChatMessage = {
+      id: "v1",
+      seat: 1,
+      sender: "Tunde",
+      text: "",
+      sentAt: "2026-12-07T12:00:00.000Z",
+      voiceNote: { dataUrl: validUrl, durationSec: 5 },
+    };
+    const extracted = extractChatMessages({ chat: [voiceMsg] });
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0]?.text).toBe("Voice note (0:05)");
+    expect(extracted[0]?.voiceNote?.dataUrl).toBe(validUrl);
+
+    const merged = mergeChatMessages(extracted, [{ ...extracted[0]!, readBy: [0] }]);
+    expect(merged[0]?.voiceNote?.durationSec).toBe(5);
+    expect(merged[0]?.readBy).toEqual([0]);
+  });
 });

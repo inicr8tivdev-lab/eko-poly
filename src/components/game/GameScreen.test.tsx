@@ -240,6 +240,62 @@ describe("GameScreen mobile & online play controls", () => {
     expect(screen.getByRole("button", { name: "Close chat" })).toBeInTheDocument();
   });
 
+  it("defers marking mobile chat messages read until the mobile chat drawer is opened and renders reader icons", () => {
+    const matchMediaSpy = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    vi.stubGlobal("matchMedia", matchMediaSpy);
+
+    const onSend = vi.fn();
+    const onMarkRead = vi.fn();
+    const game = makeOnlineGame();
+    const messages = [
+      {
+        id: "m1",
+        seat: 0,
+        sender: "Ada",
+        text: "Welcome!",
+        sentAt: "2026-11-24T07:00:00.000Z",
+        readBy: [1],
+      },
+      {
+        id: "m2",
+        seat: 1,
+        sender: "Tunde",
+        text: "Let's roll",
+        sentAt: "2026-11-24T07:01:00.000Z",
+      },
+    ];
+
+    render(
+      <GameScreen
+        game={game}
+        setGame={() => {}}
+        onQuit={() => {}}
+        onNewGame={() => {}}
+        online={{
+          seat: 0,
+          code: "ABC234",
+          send: async () => {},
+          chat: { messages, onSend, onMarkRead },
+        }}
+      />,
+    );
+
+    try {
+      expect(screen.getByRole("group", { name: "Read by Tunde" })).toBeInTheDocument();
+      expect(onMarkRead).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Open table chat" }));
+      expect(onMarkRead).toHaveBeenCalledWith(["m2"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("displays Dynamic Lagos Event pop-up modal, banner, and D3 board highlight overlay", async () => {
     const roadworks = LAGOS_EVENTS.find((e) => e.id === "badagry_roadworks")!;
     const game = makeOnlineGame({

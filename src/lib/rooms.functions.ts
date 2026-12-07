@@ -13,7 +13,18 @@ import {
 } from "@/game/engine";
 import { getPublicSupabaseConfig } from "@/integrations/supabase/publicConfig";
 import { isValidAvatar } from "./avatar";
-import { appendChatMessage, cleanChatText, extractChatMessages, type ChatMessage } from "./chat";
+import {
+  MAX_CHAT_HISTORY,
+  MAX_VOICE_NOTE_DATA_URL_LENGTH,
+  MAX_VOICE_NOTE_SECONDS,
+  appendChatMessage,
+  cleanChatText,
+  extractChatMessages,
+  formatVoiceNoteSummary,
+  markMessagesReadBySeat,
+  sanitizeVoiceNote,
+  type ChatMessage,
+} from "./chat";
 import {
   MAX_PLAYERS,
   MIN_PLAYERS,
@@ -370,14 +381,27 @@ export const sendChatMessage = createServerFn({ method: "POST" })
     z
       .object({
         gameId: z.string().uuid(),
-        text: z.string().max(400),
+        text: z.string().max(400).optional().default(""),
         clientId: z.string().min(1).max(64).optional(),
+        voiceNote: z
+          .object({
+            dataUrl: z.string().min(24).max(MAX_VOICE_NOTE_DATA_URL_LENGTH),
+            durationSec: z.number().min(0.2).max(MAX_VOICE_NOTE_SECONDS),
+            waveform: z.array(z.number().min(0).max(100)).max(32).optional(),
+          })
+          .optional(),
       })
       .parse(d),
   )
   .handler(async ({ data, context }): Promise<Result<{ message: ChatMessage }>> => {
     const text = cleanChatText(data.text);
-    if (!text) return { ok: false, error: "Type a message first." };
+    const voiceNote = data.voiceNote !== undefined ? sanitizeVoiceNote(data.voiceNote) : undefined;
+    if (data.voiceNote !== undefined && !voiceNote) {
+      return { ok: false, error: "Voice note is invalid or too long (20s max)." };
+    }
+    if (!text && !voiceNote) {
+      return { ok: false, error: "Type a message or record a voice note first." };
+    }
 
     const { data: me } = await context.supabase
       .from("game_players")
@@ -391,8 +415,9 @@ export const sendChatMessage = createServerFn({ method: "POST" })
       id: data.clientId ?? crypto.randomUUID(),
       seat: me.seat,
       sender: cleanName(me.display_name),
-      text,
+      text: text || formatVoiceNoteSummary(voiceNote!.durationSec),
       sentAt: new Date().toISOString(),
+      ...(voiceNote ? { voiceNote } : {}),
     };
 
     const db = await admin(context.supabase, context.claims);
@@ -432,6 +457,69 @@ export const sendChatMessage = createServerFn({ method: "POST" })
       if (saved?.length) return { ok: true, message };
     }
     return { ok: false, error: "Could not send message right now. Please try again." };
+  });
+
+export const markChatRead = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        gameId: z.string().uuid(),
+        messageIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_CHAT_HISTORY),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }): Promise<Result<{ seat: number; messageIds: string[] }>> => {
+    const { data: me } = await context.supabase
+      .from("game_players")
+      .select("seat")
+      .eq("game_id", data.gameId)
+      .eq("user_id", context.userId)
+      .maybeSingle();
+    if (!me) return { ok: false, error: "You're not in this room." };
+
+    const db = await admin(context.supabase, context.claims);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { data: game, error: loadErr } = await db
+        .from("games")
+        .select("id, status, state, version")
+        .eq("id", data.gameId)
+        .maybeSingle();
+      if (loadErr) {
+        console.error("markChatRead loadErr", loadErr);
+        return { ok: false, error: "Could not update read status right now." };
+      }
+      if (!game) return { ok: false, error: "Room not found." };
+
+      const existing = extractChatMessages(game.state);
+      const { next: nextChat, changedIds } = markMessagesReadBySeat(
+        existing,
+        me.seat,
+        data.messageIds,
+      );
+      if (changedIds.length === 0) {
+        return { ok: true, seat: me.seat, messageIds: [] };
+      }
+
+      const baseState =
+        game.status === "lobby" || !game.state || typeof game.state !== "object"
+          ? {}
+          : (game.state as Record<string, unknown>);
+      const nextState = { ...baseState, chat: nextChat };
+
+      const { data: saved, error } = await db
+        .from("games")
+        .update({ state: nextState as never, updated_at: new Date().toISOString() })
+        .eq("id", game.id)
+        .eq("version", game.version)
+        .select("id");
+      if (error) {
+        console.error("markChatRead updateErr", error);
+        return { ok: false, error: "Could not update read status right now." };
+      }
+      if (saved?.length) return { ok: true, seat: me.seat, messageIds: changedIds };
+    }
+    return { ok: false, error: "Could not update read status right now." };
   });
 
 async function saveResults(gameId: string, next: GameState, fallback?: unknown, claims?: unknown) {

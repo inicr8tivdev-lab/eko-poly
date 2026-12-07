@@ -25,6 +25,7 @@ const volumeListeners = new Set<VolumeListener>();
 
 let audioEl: HTMLAudioElement | null = null;
 let isPlaying = false;
+let duckMode: "none" | "play" | "record" = "none";
 let gestureListenersAttached = false;
 let visibilityListenerAttached = false;
 
@@ -89,6 +90,20 @@ export function getMusicVolumeValue(level: MusicVolumeLevel = getMusicVolumeLeve
   return MUSIC_VOLUME_LEVELS.find((entry) => entry.level === level)?.volume ?? 0.35;
 }
 
+function getEffectiveVolume(level: MusicVolumeLevel = getMusicVolumeLevel()): number {
+  const base = getMusicVolumeValue(level);
+  if (duckMode === "record") return 0;
+  if (duckMode === "play") return Math.min(base, 0.05);
+  return base;
+}
+
+export function setMusicDucking(mode: "none" | "play" | "record"): void {
+  duckMode = mode;
+  if (audioEl) {
+    audioEl.volume = getEffectiveVolume();
+  }
+}
+
 export function setMusicVolumeLevel(level: MusicVolumeLevel): void {
   const safeLevel: MusicVolumeLevel = isValidVolumeLevel(level)
     ? level
@@ -101,7 +116,7 @@ export function setMusicVolumeLevel(level: MusicVolumeLevel): void {
     }
   }
   if (audioEl) {
-    audioEl.volume = getMusicVolumeValue(safeLevel);
+    audioEl.volume = getEffectiveVolume(safeLevel);
   }
   notifyVolumeListeners(safeLevel);
 }
@@ -112,7 +127,7 @@ function getOrCreateAudio(): HTMLAudioElement | null {
     audioEl = new Audio(MUSIC_TRACK_SRC);
     audioEl.loop = true;
     audioEl.preload = "auto";
-    audioEl.volume = getMusicVolumeValue();
+    audioEl.volume = getEffectiveVolume();
   }
   return audioEl;
 }
@@ -190,7 +205,7 @@ export function startMusic(): void {
   }
 
   isPlaying = true;
-  audio.volume = getMusicVolumeValue();
+  audio.volume = getEffectiveVolume();
 
   if (typeof document !== "undefined" && document.hidden) return;
   tryPlayAudio(audio);

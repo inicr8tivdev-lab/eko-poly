@@ -115,6 +115,19 @@ export function GameScreen({
   const [selected, setSelected] = useState<number>(playerAt(game, game.current).position);
   const [managingIndex, setManagingIndex] = useState<number | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const [isDesktopChatVisible, setIsDesktopChatVisible] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsDesktopChatVisible(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const [boardEffect, setBoardEffect] = useState<"jail" | "tax" | null>(null);
   const [missionNotice, setMissionNotice] = useState<{
     mission: SecretMission;
@@ -655,6 +668,8 @@ export function GameScreen({
                   game.players.map((p) => ({ seat: p.id, name: p.name, avatar: p.avatar }))
                 }
                 onSend={online.chat.onSend}
+                onMarkRead={online.chat.onMarkRead}
+                isVisible={isDesktopChatVisible}
                 sending={online.chat.sending}
               />
             </div>
@@ -688,6 +703,8 @@ export function GameScreen({
                 game.players.map((p) => ({ seat: p.id, name: p.name, avatar: p.avatar }))
               }
               onSend={online.chat.onSend}
+              onMarkRead={online.chat.onMarkRead}
+              isVisible
               sending={online.chat.sending}
               onClose={() => setChatOpen(false)}
             />
